@@ -27,7 +27,7 @@ jobs:
       - name: Build APK
         run: flutter build apk --release --dart-define=SUPABASE_URL="${{ secrets.SUPABASE_URL }}" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=YOUTUBE_API_KEY="${{ secrets.YOUTUBE_API_KEY }}"
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pikafy-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
