@@ -24,8 +24,12 @@ jobs:
         run: flutter create . --platforms=android --org=com.drmco --project-name=pikafy
       - name: Get dependencies
         run: flutter pub get
+      - name: Check Supabase endpoint DNS
+        run: |
+          getent ahosts bgsyzncdaikbcufekjbj.supabase.co
+          curl --fail --silent --show-error "https://bgsyzncdaikbcufekjbj.supabase.co/auth/v1/settings" -o /dev/null
       - name: Build APK
-        run: flutter build apk --release --dart-define=SUPABASE_URL="https://pikafy.nairbharikrishnan.workers.dev" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=YOUTUBE_API_KEY="${{ secrets.YOUTUBE_API_KEY }}"
+        run: flutter build apk --release --dart-define=SUPABASE_URL="https://bgsyzncdaikbcufekjbj.supabase.co" --dart-define=SUPABASE_ANON_KEY="${{ secrets.SUPABASE_ANON_KEY }}" --dart-define=YOUTUBE_API_KEY="${{ secrets.YOUTUBE_API_KEY }}"
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
