@@ -1,493 +1,328 @@
 import 'dart:convert';
-import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const supabaseKey = String.fromEnvironment('SUPABASE_ANON_KEY');
-const youtubeApiKey = String.fromEnvironment('YOUTUBE_API_KEY');
-
-class PikafyTheme {
-  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
-  static double hue = 258, saturation = 0, brightness = 0;
-  static bool glass = true, amoled = true, compact = false, reduceMotion = false;
-  static Color get background => amoled ? const Color(0xFF000000) :
-      HSVColor.fromAHSV(1, hue, saturation, brightness).toColor();
-  static Color get accent => HSVColor.fromAHSV(1, hue, .68, 1).toColor();
-  static void notify() => revision.value++;
-  static Future<void> load() async {
-    final p = await SharedPreferences.getInstance();
-    hue = p.getDouble('theme_hue') ?? 258;
-    saturation = p.getDouble('theme_saturation') ?? 0;
-    brightness = p.getDouble('theme_brightness') ?? 0;
-    glass = p.getBool('theme_glass') ?? true;
-    amoled = p.getBool('theme_amoled') ?? true;
-    compact = p.getBool('theme_compact') ?? false;
-    reduceMotion = p.getBool('theme_reduce_motion') ?? false;
-  }
-  static Future<void> save() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setDouble('theme_hue', hue);
-    await p.setDouble('theme_saturation', saturation);
-    await p.setDouble('theme_brightness', brightness);
-    await p.setBool('theme_glass', glass);
-    await p.setBool('theme_amoled', amoled);
-    await p.setBool('theme_compact', compact);
-    await p.setBool('theme_reduce_motion', reduceMotion);
-    notify();
-  }
-  static Future<void> reset() async {
-    hue = 258; saturation = 0; brightness = 0;
-    glass = true; amoled = true; compact = false; reduceMotion = false;
-    await save();
-  }
-}
+const storage = FlutterSecureStorage();
+const bg = Color(0xFF111317);
+const accent = Color(0xFF9FC7FF);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await PikafyTheme.load();
-  if (supabaseUrl.isNotEmpty && supabaseKey.isNotEmpty) {
-    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
-  }
-  runApp(const PikafyApp());
+  runApp(const IPodApp());
 }
 
-class PikafyApp extends StatelessWidget {
-  const PikafyApp({super.key});
+class IPodApp extends StatelessWidget {
+  const IPodApp({super.key});
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: PikafyTheme.revision,
-    builder: (context, _, __) => MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Pikafy',
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: PikafyTheme.background,
-        colorScheme: ColorScheme.fromSeed(seedColor: PikafyTheme.accent, brightness: Brightness.dark),
-        useMaterial3: true,
-        visualDensity: PikafyTheme.compact ? VisualDensity.compact : VisualDensity.standard,
-        pageTransitionsTheme: PageTransitionsTheme(builders: {
-          for (final platform in TargetPlatform.values)
-            platform: PikafyTheme.reduceMotion ? const _NoMotionPageTransitionsBuilder() : const ZoomPageTransitionsBuilder(),
-        }),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true, fillColor: const Color(0xFF171717),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-        ),
-      ),
-      home: supabaseUrl.isEmpty || supabaseKey.isEmpty ? const SetupScreen() : const AuthGate(),
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'iPod',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData.dark(useMaterial3: true).copyWith(
+      scaffoldBackgroundColor: bg,
+      colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark),
     ),
+    home: const IPodHome(),
   );
 }
 
-class _NoMotionPageTransitionsBuilder extends PageTransitionsBuilder {
-  const _NoMotionPageTransitionsBuilder();
-  @override
-  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context,
-      Animation<double> animation, Animation<double> secondaryAnimation, Widget child) => child;
+class Track {
+  final String id, title, artist, thumbnail;
+  const Track(this.id, this.title, this.artist, this.thumbnail);
 }
 
-class AuthGate extends StatelessWidget {
-  const AuthGate({super.key});
-  @override
-  Widget build(BuildContext context) => StreamBuilder<AuthState>(
-    stream: Supabase.instance.client.auth.onAuthStateChange,
-    builder: (context, snapshot) => Supabase.instance.client.auth.currentSession == null
-      ? const LoginScreen() : const HomeScreen(),
-  );
-}
-
-class SetupScreen extends StatelessWidget {
-  const SetupScreen({super.key});
-  @override
-  Widget build(BuildContext context) => const Scaffold(
-    body: Center(child: Padding(
-      padding: EdgeInsets.all(28),
-      child: Text('Pikafy\n\nSupabase connection is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in GitHub Actions secrets.',
-        textAlign: TextAlign.center, style: TextStyle(fontSize: 18, height: 1.6)),
-    )),
-  );
-}
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
-}
-class _LoginScreenState extends State<LoginScreen> {
-  final email = TextEditingController();
-  final password = TextEditingController();
-  bool creating = false, busy = false;
-  String message = '';
-  Future<void> submit() async {
-    final address = email.text.trim();
-    final secret = password.text;
-    if (address.isEmpty || secret.isEmpty) {
-      setState(() => message = 'Enter your email and password.');
-      return;
-    }
-    setState(() { busy = true; message = ''; });
-    try {
-      final auth = Supabase.instance.client.auth;
-      Object? lastError;
-      // Retry brief DNS/network interruptions. This cannot bypass a device
-      // whose DNS resolver is persistently unable to find the Supabase host.
-      for (var attempt = 0; attempt < 3; attempt++) {
-        try {
-          if (creating) {
-            await auth.signUp(email: address, password: secret);
-            message = 'Account request sent. Check your email if confirmation is enabled.';
-          } else {
-            await auth.signInWithPassword(email: address, password: secret);
-          }
-          lastError = null;
-          break;
-        } on AuthException {
-          rethrow;
-        } catch (e) {
-          lastError = e;
-          final text = e.toString().toLowerCase();
-          final isLookupFailure = text.contains('failed host lookup') ||
-              text.contains('socketexception') ||
-              text.contains('connection failed');
-          if (!isLookupFailure || attempt == 2) rethrow;
-          await Future.delayed(Duration(milliseconds: 700 * (attempt + 1)));
-        }
-      }
-      if (lastError != null) throw lastError;
-    } on AuthException catch (e) {
-      message = e.message;
-    } catch (e) {
-      final details = e.toString().toLowerCase();
-      if (details.contains('failed host lookup') || details.contains('socketexception')) {
-        message = 'Pikafy cannot reach Supabase because this device could not resolve its server address. Check your internet connection or Android Private DNS, then try again. No account was created by this failed connection.';
-      } else {
-        message = 'Connection failed. Please check your internet and try again.';
-      }
-    }
-    if (mounted) setState(() => busy = false);
-  }
-  @override
-  void dispose() { email.dispose(); password.dispose(); super.dispose(); }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(child: Center(child: SingleChildScrollView(
-      padding: const EdgeInsets.all(26),
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430), child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Icon(Icons.graphic_eq_rounded, size: 58, color: Color(0xFFB7A5FF)),
-          const SizedBox(height: 14),
-          const Text('pikafy', textAlign: TextAlign.center, style: TextStyle(fontSize: 42, fontWeight: FontWeight.w800, letterSpacing: -2)),
-          const SizedBox(height: 8),
-          Text(creating ? 'Create your account' : 'Your music, your space.', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
-          const SizedBox(height: 38),
-          TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
-          const SizedBox(height: 14),
-          TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
-          const SizedBox(height: 20),
-          FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'Please wait...' : creating ? 'Create account' : 'Log in')),
-          TextButton(onPressed: busy ? null : () => setState(() => creating = !creating), child: Text(creating ? 'Already have an account? Log in' : 'New to Pikafy? Create account')),
-          if (message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(message, textAlign: TextAlign.center)),
-        ],
-      )),
-    ))),
-  );
-}
-
-enum MusicKind { songs, artists, albums }
-
-class MusicItem {
-  final String id, title, subtitle, image;
-  final MusicKind kind;
-  const MusicItem({required this.id, required this.title, required this.subtitle, required this.image, required this.kind});
-}
-
-class YouTubeMusicSearch {
-  static Future<List<MusicItem>> search(String query, MusicKind kind) async {
-    if (youtubeApiKey.isEmpty) throw Exception('YouTube API key is not configured in GitHub Actions.');
-    final type = kind == MusicKind.songs ? 'video' : kind == MusicKind.artists ? 'channel' : 'playlist';
-    final uri = Uri.https('www.googleapis.com', '/youtube/v3/search', {
-      'part': 'snippet', 'q': query, 'type': type, 'maxResults': '20', 'key': youtubeApiKey,
+class YouTubeMusic {
+  static Future<List<Track>> search(String query, String key) async {
+    final uri = Uri.https('youtube.googleapis.com', '/youtube/v3/search', {
+      'part': 'snippet', 'q': '$query music', 'type': 'video',
+      'videoCategoryId': '10', 'videoEmbeddable': 'true',
+      'maxResults': '18', 'key': key,
     });
     final response = await http.get(uri);
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode != 200) {
-      final error = data['error']?['message'] ?? 'YouTube search failed.';
-      throw Exception(error);
+      throw Exception(data['error']?['message'] ?? 'YouTube search failed.');
     }
-    final items = (data['items'] as List? ?? []);
-    return items.map((raw) {
+    return (data['items'] as List? ?? []).map((raw) {
       final item = raw as Map<String, dynamic>;
       final snippet = item['snippet'] as Map<String, dynamic>;
-      final ids = item['id'] as Map<String, dynamic>;
-      final id = kind == MusicKind.songs ? ids['videoId'] : kind == MusicKind.artists ? ids['channelId'] : ids['playlistId'];
+      final id = (item['id'] as Map<String, dynamic>)['videoId']?.toString() ?? '';
       final thumbs = snippet['thumbnails'] as Map<String, dynamic>? ?? {};
-      final thumb = (thumbs['high'] ?? thumbs['medium'] ?? thumbs['default'] ?? {}) as Map<String, dynamic>;
-      return MusicItem(
-        id: (id ?? '').toString(),
-        title: (snippet['title'] ?? 'Unknown').toString(),
-        subtitle: (snippet['channelTitle'] ?? '').toString(),
-        image: (thumb['url'] ?? '').toString(),
-        kind: kind,
-      );
-    }).where((item) => item.id.isNotEmpty).toList();
+      final thumb = (thumbs['medium'] ?? thumbs['default'] ?? {}) as Map<String, dynamic>;
+      return Track(id, snippet['title']?.toString() ?? 'Unknown',
+        snippet['channelTitle']?.toString() ?? '', thumb['url']?.toString() ?? '');
+    }).where((t) => t.id.isNotEmpty).toList();
   }
 }
 
-class LyricsService {
-  static Future<String> getLyrics(String title, String artist) async {
-    final uri = Uri.https('lrclib.net', '/api/get', {'track_name': title, 'artist_name': artist});
-    final response = await http.get(uri, headers: {'User-Agent': 'Pikafy/0.1.0'});
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final synced = (data['syncedLyrics'] ?? '').toString();
-      final plain = (data['plainLyrics'] ?? '').toString();
-      return synced.isNotEmpty ? synced : plain;
-    }
-    final searchUri = Uri.https('lrclib.net', '/api/search', {'track_name': title, 'artist_name': artist});
-    final fallback = await http.get(searchUri, headers: {'User-Agent': 'Pikafy/0.1.0'});
-    if (fallback.statusCode == 200) {
-      final results = jsonDecode(fallback.body) as List;
-      if (results.isNotEmpty) {
-        final first = results.first as Map<String, dynamic>;
-        return (first['syncedLyrics'] ?? first['plainLyrics'] ?? '').toString();
-      }
-    }
-    return '';
-  }
-}
-
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+class IPodHome extends StatefulWidget {
+  const IPodHome({super.key});
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<IPodHome> createState() => _IPodHomeState();
 }
-class _HomeScreenState extends State<HomeScreen> {
+
+class _IPodHomeState extends State<IPodHome> {
   final searchController = TextEditingController();
-  MusicKind kind = MusicKind.songs;
-  List<MusicItem> results = [];
+  String apiKey = '', error = '';
+  List<Track> tracks = [];
   bool loading = false;
-  String error = '';
-  Future<void> search() async {
-    final query = searchController.text.trim();
-    if (query.isEmpty) return;
-    setState(() { loading = true; error = ''; results = []; });
-    try {
-      final found = await YouTubeMusicSearch.search(query, kind);
-      if (mounted) setState(() => results = found);
-    } catch (e) { if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', '')); }
-    if (mounted) setState(() => loading = false);
-  }
-  @override
-  void dispose() { searchController.dispose(); super.dispose(); }
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('pikafy', style: TextStyle(fontWeight: FontWeight.w800)),
-      backgroundColor: Colors.transparent,
-      actions: [
-        IconButton(tooltip: 'Theme studio', icon: const Icon(Icons.palette_outlined),
-          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ThemeMakerScreen()))),
-        IconButton(tooltip: 'Log out', onPressed: () => Supabase.instance.client.auth.signOut(), icon: const Icon(Icons.logout_rounded)),
-      ],
-    ),
-    backgroundColor: PikafyTheme.background,
-    body: SafeArea(child: Column(children: [
-      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: TextField(
-        controller: searchController, textInputAction: TextInputAction.search, onSubmitted: (_) => search(),
-        decoration: InputDecoration(hintText: 'Search songs, artists or albums', prefixIcon: const Icon(Icons.search), suffixIcon: IconButton(icon: const Icon(Icons.arrow_forward), onPressed: search)),
-      )),
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-        _tab('Songs', MusicKind.songs), _tab('Artists', MusicKind.artists), _tab('Albums', MusicKind.albums),
-      ])),
-      if (kind == MusicKind.albums)
-        const Padding(padding: EdgeInsets.fromLTRB(16, 6, 16, 4), child: Text('Album results are YouTube playlists and may include unofficial collections.', style: TextStyle(color: Colors.white54, fontSize: 11))),
-      if (youtubeApiKey.isEmpty)
-        const Padding(padding: EdgeInsets.all(16), child: Text('Add the YOUTUBE_API_KEY GitHub Actions secret to enable search.', style: TextStyle(color: Colors.orangeAccent))),
-      if (loading) const LinearProgressIndicator(),
-      if (error.isNotEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(error, style: const TextStyle(color: Colors.orangeAccent))),
-      Expanded(child: results.isEmpty && !loading
-        ? const Center(child: Text('Search for music to get started.', style: TextStyle(color: Colors.white54)))
-        : ListView.builder(itemCount: results.length, itemBuilder: (context, index) {
-            final item = results[index];
-            final tile = ListTile(
-              leading: ClipRRect(borderRadius: BorderRadius.circular(8), child: item.image.isEmpty
-                ? const SizedBox(width: 52, height: 52, child: Icon(Icons.music_note))
-                : Image.network(item.image, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(width: 52, height: 52, child: Icon(Icons.music_note)))),
-              title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text(item.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: IconButton(icon: const Icon(Icons.lyrics_outlined), tooltip: 'Find lyrics', onPressed: () => _showLyrics(item)),
-            );
-            return Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: PikafyTheme.compact ? 1 : 4),
-              child: ClipRRect(borderRadius: BorderRadius.circular(18),
-                child: PikafyTheme.glass
-                  ? BackdropFilter(filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: Container(color: Colors.white.withValues(alpha: .055), child: tile))
-                  : Card(margin: EdgeInsets.zero, child: tile)),
-            );
-          })),
-      const Padding(padding: EdgeInsets.all(10), child: Text('Metadata and lyrics only. YouTube Data API does not provide audio playback.', style: TextStyle(color: Colors.white38, fontSize: 11), textAlign: TextAlign.center)),
-    ])),
-  );
-  Widget _tab(String label, MusicKind value) => Expanded(child: Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 4),
-    child: ChoiceChip(label: SizedBox(width: double.infinity, child: Text(label, textAlign: TextAlign.center)), selected: kind == value,
-      onSelected: (_) => setState(() { kind = value; results = []; error = ''; })),
-  ));
-  Future<void> _showLyrics(MusicItem item) async {
-    if (item.kind != MusicKind.songs) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Lyrics are available for song results only.')));
-      return;
-    }
-    showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
-    String lyrics = '';
-    try { lyrics = await LyricsService.getLyrics(item.title, item.subtitle); } catch (_) {}
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showModalBottomSheet(context: context, isScrollControlled: true, backgroundColor: const Color(0xFF171A27), builder: (context) => SafeArea(
-      child: Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 32), child: SizedBox(
-        height: MediaQuery.of(context).size.height * .72,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(item.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          Text(item.subtitle, style: const TextStyle(color: Colors.white60)),
-          const Divider(height: 24),
-          Expanded(child: SingleChildScrollView(child: SelectableText(lyrics.isEmpty ? 'Lyrics not found for this track.' : lyrics, style: const TextStyle(height: 1.6)))),
-        ]),
-      )),
-    ));
-  }
-}
 
-class ThemeMakerScreen extends StatefulWidget {
-  const ThemeMakerScreen({super.key});
-  @override
-  State<ThemeMakerScreen> createState() => _ThemeMakerScreenState();
-}
-
-class _ThemeMakerScreenState extends State<ThemeMakerScreen> {
-  late double hue, saturation, brightness;
-  late bool glass, amoled, compact, reduceMotion;
   @override
   void initState() {
     super.initState();
-    hue = PikafyTheme.hue; saturation = PikafyTheme.saturation;
-    brightness = PikafyTheme.brightness; glass = PikafyTheme.glass;
-    amoled = PikafyTheme.amoled; compact = PikafyTheme.compact;
-    reduceMotion = PikafyTheme.reduceMotion;
+    storage.read(key: 'youtube_api_key').then((v) {
+      if (mounted) setState(() => apiKey = v ?? '');
+    });
   }
-  Color get chosen => HSVColor.fromAHSV(1, hue, saturation, brightness).toColor();
-  Color get accent => HSVColor.fromAHSV(1, hue, .68, 1).toColor();
-
-  Widget section(String title, Widget child) => Padding(
-    padding: const EdgeInsets.only(top: 24, bottom: 8),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 8), child,
-    ]),
-  );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Personalise Pikafy')),
-    body: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 32), children: [
-      ClipRRect(borderRadius: BorderRadius.circular(26), child: Stack(children: [
-        Container(height: 190, color: amoled ? Colors.black : chosen),
-        if (glass) Positioned.fill(child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(color: Colors.white.withValues(alpha: .07)))),
-        Positioned.fill(child: Padding(padding: const EdgeInsets.all(20), child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [Icon(Icons.graphic_eq_rounded, color: accent, size: 32),
-              const Spacer(), const Text('PIKAFY PREVIEW', style: TextStyle(letterSpacing: 2, fontSize: 10))]),
-            const Spacer(),
-            const Text('Made for your mood', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
-            Row(children: [for (int i=0;i<5;i++) Container(
-              margin: const EdgeInsets.only(right: 6), width: 28, height: 28,
-              decoration: BoxDecoration(color: accent.withValues(alpha: 1-i*.13), borderRadius: BorderRadius.circular(8)))])
-          ]))),
-      ])),
-      section('Home screen colour', Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(amoled ? 'AMOLED black is active' : 'Custom colour', style: const TextStyle(color: Colors.white70)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 10, runSpacing: 10, children: [
-          for (final c in [Colors.black, const Color(0xFF101522), const Color(0xFF17233B),
-            const Color(0xFF241334), const Color(0xFF12352F), const Color(0xFF3A2020)])
-            GestureDetector(onTap: () => setState(() {
-              amoled = c == Colors.black;
-              final hsv = HSVColor.fromColor(c); hue = hsv.hue; saturation = hsv.saturation; brightness = hsv.value;
-            }), child: CircleAvatar(radius: 19, backgroundColor: c,
-              child: (amoled && c == Colors.black) ? const Icon(Icons.check, color: Colors.white, size: 18) : null)),
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> configureKey() async {
+    final controller = TextEditingController(text: apiKey);
+    final value = await showDialog<String>(context: context, builder: (context) =>
+      AlertDialog(
+        title: const Text('YouTube API setup'),
+        content: TextField(controller: controller, obscureText: true,
+          decoration: const InputDecoration(labelText: 'YouTube Data API v3 key')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Save')),
+        ],
+      ));
+    controller.dispose();
+    if (value == null) return;
+    await storage.write(key: 'youtube_api_key', value: value);
+    if (mounted) setState(() { apiKey = value; error = ''; });
+  }
+
+  Future<void> search() async {
+    final q = searchController.text.trim();
+    if (q.isEmpty) return;
+    if (apiKey.isEmpty) {
+      setState(() => error = 'Add your YouTube API key using the settings button.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() { loading = true; error = ''; tracks = []; });
+    try {
+      final found = await YouTubeMusic.search(q, apiKey);
+      if (mounted) setState(() => tracks = found);
+      if (found.isEmpty && mounted) setState(() => error = 'No music-category results found.');
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> openTrack(Track track) async {
+    final uri = Uri.parse('https://www.youtube.com/watch?v=' + track.id);
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('iPod', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.4)),
+        actions: [IconButton(tooltip: 'API settings', onPressed: configureKey, icon: const Icon(Icons.settings_outlined))],
+      ),
+      body: SafeArea(child: LayoutBuilder(builder: (context, constraints) {
+        final compact = constraints.maxHeight < 700 || width < 390;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+          child: Column(children: [
+            const SizedBox(height: 8),
+            Center(child: SizedBox(width: width < 370 ? 270 : 310, child: const IPodDevice())),
+            const SizedBox(height: 18),
+            const EarphonesIllustration(),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: const Color(0xFF20242B),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: Colors.white.withValues(alpha: .08))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.library_music_rounded, color: accent),
+                  const SizedBox(width: 9),
+                  const Expanded(child: Text('MUSIC LIBRARY', style: TextStyle(fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w800))),
+                  Text('${tracks.length} RESULTS', style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                ]),
+                const SizedBox(height: 14),
+                TextField(controller: searchController, textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => search(),
+                  decoration: InputDecoration(hintText: 'Search a song or artist',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(onPressed: search, icon: const Icon(Icons.arrow_forward_rounded)),
+                    filled: true, fillColor: const Color(0xFF12151A),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none))),
+                if (loading) const Padding(padding: EdgeInsets.only(top: 14), child: LinearProgressIndicator()),
+                if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12),
+                  child: Text(error, style: const TextStyle(color: Color(0xFFFFB7A8), fontSize: 12))),
+                if (tracks.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  for (final track in tracks.take(compact ? 5 : 8))
+                    ListTile(contentPadding: EdgeInsets.zero,
+                      leading: ClipRRect(borderRadius: BorderRadius.circular(9),
+                        child: track.thumbnail.isEmpty ? const SizedBox(width: 48, height: 48, child: Icon(Icons.music_note))
+                          : Image.network(track.thumbnail, width: 48, height: 48, fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const SizedBox(width: 48, height: 48, child: Icon(Icons.music_note)))),
+                      title: Text(track.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      subtitle: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                      trailing: IconButton(onPressed: () => openTrack(track),
+                        icon: const Icon(Icons.play_circle_fill_rounded, color: accent))),
+                ] else if (!loading && error.isEmpty)
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 18),
+                    child: Text('Search to fill your music library.', style: TextStyle(color: Colors.white54, fontSize: 12))),
+                const SizedBox(height: 4),
+                const Text('Search uses YouTube music-category results. Playback opens the official YouTube app or website.',
+                  style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.5)),
+              ]),
+            ),
+            const SizedBox(height: 14),
+            const Text('A classic player-inspired companion. Search and browse music from your device.',
+              textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
+          ]),
+        );
+      })),
+    );
+  }
+}
+
+class IPodDevice extends StatelessWidget {
+  const IPodDevice({super.key});
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: .665,
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(15, 16, 15, 17),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(34),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFFF5F6F7), Color(0xFF9DA3AA), Color(0xFFE7E9EB), Color(0xFF777E86)]),
+        border: Border.all(color: const Color(0xFFF9FAFB), width: 1.4),
+        boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 28, offset: Offset(0, 18)),
+          BoxShadow(color: Colors.white24, blurRadius: 5, offset: Offset(-2, -2))],
+      ),
+      child: Column(children: [
+        const SizedBox(height: 2),
+        Row(children: [
+          Container(width: 5, height: 5, decoration: const BoxDecoration(color: Color(0xFF34383D), shape: BoxShape.circle)),
+          const Spacer(),
+          const Text('iPod', style: TextStyle(color: Color(0xFF3B4148), fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1.5)),
+          const Spacer(),
+          const Icon(Icons.wifi, color: Color(0xFF454B52), size: 15),
         ]),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('AMOLED black'),
-          subtitle: const Text('Pure black background for OLED screens'), value: amoled,
-          onChanged: (v) => setState(() => amoled = v)),
-        Opacity(opacity: amoled ? .45 : 1, child: IgnorePointer(ignoring: amoled, child: Column(children: [
-          Row(children: [const Expanded(child: Text('Colour hue')), Text('${hue.round()}°')]),
-          Slider(value: hue, min: 0, max: 360, divisions: 360, activeColor: accent,
-            onChanged: (v) => setState(() { hue = v; amoled = false; })),
-          const Text('Saturation', style: TextStyle(color: Colors.white70)),
-          Slider(value: saturation, min: 0, max: 1, divisions: 100,
-            onChanged: (v) => setState(() { saturation = v; amoled = false; })),
-          const Text('Brightness', style: TextStyle(color: Colors.white70)),
-          Slider(value: brightness, min: .05, max: 1, divisions: 95,
-            onChanged: (v) => setState(() { brightness = v; amoled = false; })),
-          Container(height: 42, decoration: BoxDecoration(color: chosen, borderRadius: BorderRadius.circular(12))),
-        ]))),
-      ])),
-      section('Appearance', Column(children: [
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Liquid Glass'),
-          subtitle: const Text('Blurred translucent panels'), value: glass,
-          onChanged: (v) => setState(() => glass = v)),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Compact layout'),
-          subtitle: const Text('Fit more music on screen'), value: compact,
-          onChanged: (v) => setState(() => compact = v)),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Reduce animations'),
-          subtitle: const Text('Simpler transitions and less motion'), value: reduceMotion,
-          onChanged: (v) => setState(() => reduceMotion = v)),
-      ])),
-      section('Quick themes', Wrap(spacing: 10, runSpacing: 10, children: [
-        for (final item in [
-          ('AMOLED', Colors.black), ('Midnight', const Color(0xFF101522)),
-          ('Ocean', const Color(0xFF123B52)), ('Dream', const Color(0xFF302044)),
-          ('Forest', const Color(0xFF173A2B)), ('Rose', const Color(0xFF482532)),
-        ])
-          ActionChip(avatar: CircleAvatar(backgroundColor: item.$2, radius: 9),
-            label: Text(item.$1), onPressed: () => setState(() {
-              final hsv = HSVColor.fromColor(item.$2); hue = hsv.hue;
-              saturation = hsv.saturation; brightness = hsv.value;
-              amoled = item.$1 == 'AMOLED';
-            })),
-      ])),
-      const SizedBox(height: 26),
-      FilledButton.icon(icon: const Icon(Icons.check_rounded), label: const Text('Save customisation'),
-        onPressed: () async {
-          PikafyTheme.hue = hue; PikafyTheme.saturation = saturation;
-          PikafyTheme.brightness = brightness; PikafyTheme.glass = glass;
-          PikafyTheme.amoled = amoled; PikafyTheme.compact = compact;
-          PikafyTheme.reduceMotion = reduceMotion;
-          await PikafyTheme.save();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Your Pikafy style has been saved.')));
-            Navigator.pop(context);
-          }
-        }),
-      TextButton.icon(icon: const Icon(Icons.restart_alt), label: const Text('Reset to default (AMOLED black)'),
-        onPressed: () async {
-          await PikafyTheme.reset();
-          if (mounted) setState(() {
-            hue = PikafyTheme.hue; saturation = PikafyTheme.saturation;
-            brightness = PikafyTheme.brightness; glass = PikafyTheme.glass;
-            amoled = PikafyTheme.amoled; compact = PikafyTheme.compact;
-            reduceMotion = PikafyTheme.reduceMotion;
-          });
-        }),
-      const Padding(padding: EdgeInsets.only(top: 12), child: Text(
-        'Custom colours support the full hue range. Settings are currently saved on this device.',
-        textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 12))),
-    ]),
+        const SizedBox(height: 12),
+        Expanded(child: Container(
+          width: double.infinity, padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: const Color(0xFF111A20), borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFF59616A), width: 2),
+            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 7, offset: Offset(0, 3))]),
+          child: ClipRRect(borderRadius: BorderRadius.circular(3), child: Container(
+            decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xFFDCE8EA), Color(0xFF9EB5BE), Color(0xFFE5E9E4)])),
+            child: Column(children: [
+              Container(height: 25, color: const Color(0xFF26343D),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: const Row(children: [
+                  Text('MUSIC', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.5)),
+                  Spacer(), Icon(Icons.battery_5_bar_rounded, color: Colors.white, size: 14)])),
+              Expanded(child: Padding(padding: const EdgeInsets.all(10), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Now Playing', style: TextStyle(color: Color(0xFF1C2B34), fontSize: 10, fontWeight: FontWeight.w800)),
+                  const Spacer(),
+                  Center(child: Container(width: 76, height: 76,
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(8),
+                      gradient: const LinearGradient(colors: [Color(0xFF435D6C), Color(0xFF1B2934)]),
+                      boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 7, offset: Offset(0, 3))]),
+                    child: const Icon(Icons.music_note_rounded, color: Colors.white70, size: 43))),
+                  const SizedBox(height: 8),
+                  const Center(child: Text('Your music', style: TextStyle(color: Color(0xFF172832), fontSize: 11, fontWeight: FontWeight.w900))),
+                  const Center(child: Text('Search to discover tracks', style: TextStyle(color: Color(0xFF334852), fontSize: 8))),
+                  const Spacer(),
+                  Row(children: [
+                    Container(width: 4, height: 4, decoration: const BoxDecoration(color: Color(0xFF304C5B), shape: BoxShape.circle)),
+                    const SizedBox(width: 5), Expanded(child: Container(height: 2, color: const Color(0xFF607B86))),
+                    const SizedBox(width: 5), const Text('0:00', style: TextStyle(color: Color(0xFF30434D), fontSize: 7)),
+                  ]),
+                ],
+              ))),
+            ]),
+          )),
+        )),
+        const SizedBox(height: 17),
+        const ClickWheel(),
+        const SizedBox(height: 3),
+      ]),
+    ),
   );
+}
+
+class ClickWheel extends StatelessWidget {
+  const ClickWheel({super.key});
+  @override
+  Widget build(BuildContext context) => SizedBox(width: 178, height: 178,
+    child: Container(
+      decoration: BoxDecoration(shape: BoxShape.circle,
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFFFDFDFD), Color(0xFFBEC3C9), Color(0xFFF7F8F9), Color(0xFF9299A1)]),
+        border: Border.all(color: const Color(0xFF7D858D), width: 1),
+        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 7, offset: Offset(0, 4)),
+          BoxShadow(color: Colors.white54, blurRadius: 3, offset: Offset(-2, -2))]),
+      child: Stack(alignment: Alignment.center, children: [
+        const Positioned(top: 13, child: Icon(Icons.menu_rounded, color: Color(0xFF555D65), size: 18)),
+        const Positioned(left: 13, child: Icon(Icons.skip_previous_rounded, color: Color(0xFF555D65), size: 19)),
+        const Positioned(right: 13, child: Icon(Icons.skip_next_rounded, color: Color(0xFF555D65), size: 19)),
+        const Positioned(bottom: 13, child: Icon(Icons.play_arrow_rounded, color: Color(0xFF555D65), size: 20)),
+        Container(width: 68, height: 68, decoration: BoxDecoration(shape: BoxShape.circle,
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color(0xFFE4E7EA), Color(0xFFADB4BC)]),
+          border: Border.all(color: const Color(0xFF8F969E), width: 1),
+          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))]),
+          child: const Center(child: Text('OK', style: TextStyle(color: Color(0xFF59616A), fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1)))),
+      ]),
+    ));
+}
+
+class EarphonesIllustration extends StatelessWidget {
+  const EarphonesIllustration({super.key});
+  @override
+  Widget build(BuildContext context) => SizedBox(height: 92, width: 260, child: CustomPaint(painter: EarphonesPainter()));
+}
+
+class EarphonesPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cable = Paint()..color = const Color(0xFFDFE3E7)..style = PaintingStyle.stroke..strokeWidth = 2.3..strokeCap = StrokeCap.round;
+    final shade = Paint()..color = const Color(0xFF050607)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+    final shell = Paint()..shader = const LinearGradient(colors: [Color(0xFFFFFFFF), Color(0xFFB9C0C8), Color(0xFFF4F5F6)]).createShader(const Rect.fromLTWH(0,0,40,40));
+    final dark = Paint()..color = const Color(0xFF717982);
+    final path = Path()..moveTo(105,28)..cubicTo(86,48,87,63,105,74)..cubicTo(123,87,146,80,154,68)..cubicTo(166,50,183,53,191,70)..cubicTo(198,83,217,83,226,75);
+    canvas.drawPath(path, cable);
+    final left = Rect.fromCenter(center: const Offset(91,25), width: 25, height: 34);
+    final right = Rect.fromCenter(center: const Offset(226,71), width: 25, height: 34);
+    canvas.drawOval(left.shift(const Offset(1,3)), shade);
+    canvas.drawOval(right.shift(const Offset(1,3)), shade);
+    canvas.drawOval(left, shell);
+    canvas.drawOval(right, shell);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(91,27), width: 9, height: 15), dark);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(226,73), width: 9, height: 15), dark);
+    canvas.drawCircle(const Offset(91,27), 3, Paint()..color = const Color(0xFF20252A));
+    canvas.drawCircle(const Offset(226,73), 3, Paint()..color = const Color(0xFF20252A));
+    canvas.drawPath(Path()..moveTo(105,74)..cubicTo(99,80,96,84,94,88), cable);
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(87,83,9,8), const Radius.circular(2)), Paint()..color = const Color(0xFFBFC5CB));
+    canvas.drawRect(const Rect.fromLTWH(89,89,5,3), Paint()..color = const Color(0xFF777F88));
+  }
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
