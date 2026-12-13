@@ -1,41 +1,24 @@
-# Pikafy
+# iPod
 
-Pikafy is an early beta music-discovery app built with Flutter.
+A Flutter Android companion with a realistic classic iPod-inspired body, click wheel, wired earphones illustration, and YouTube music-category search.
 
-## Current beta features
+## Features
+- Classic silver iPod-inspired device design.
+- Wired earphones illustration.
+- Search YouTube's Music video category (category ID 10).
+- Track title, channel and thumbnail results.
+- Opens selected tracks in the official YouTube app or website.
+- YouTube API key is entered inside the app and stored with Android secure storage.
 
-- Supabase email/password account authentication
-- Search for songs, artists, and YouTube playlists
-- Lyrics lookup through LRCLIB
-- AMOLED black, custom-colour, Liquid Glass, compact-layout, and reduced-motion settings
-- Theme preferences saved locally on the device
+## Configure
+Open the app, tap Settings, and enter a YouTube Data API v3 key. The key is stored locally using Android secure storage and is not committed to this repository or embedded by the build workflow.
 
-## Important limitations
-
-- **No audio playback is currently implemented.** YouTube Data API provides metadata and search results, not a licensed music-streaming service.
-- The Albums tab searches YouTube playlists. Results may not be official albums.
-- Search coverage depends on YouTube Data API availability and quota.
-- Lyrics availability depends on LRCLIB.
-- Theme settings are local to each device; cloud theme sync is not implemented.
-- This is a beta, not an Apple Music or Spotify replacement.
-
-## Backend
-
-- Supabase handles authentication and database services.
-- A Cloudflare Worker proxies Supabase requests.
-- Never put a Supabase service-role key in the app.
-- The YouTube API key is currently supplied at build time and can be extracted from a distributed APK. Restrict it to YouTube Data API v3 and monitor quota before public distribution.
+## Important
+- YouTube Data API returns search metadata; it is not an audio-streaming API.
+- Music-category filtering is best-effort and does not guarantee every result is a song.
+- Playback opens YouTube externally. This app does not extract or rebroadcast YouTube audio.
 
 ## Build
+GitHub Actions builds a release APK on pushes to main or manual workflow dispatch. Download the `ipod-release-apk` artifact from the workflow run.
 
-GitHub Actions builds the Android APK on pushes to main.
-
-The Android application ID is `com.drmco.pikafy`.
-
-## Privacy
-
-Read [PRIVACY.md](PRIVACY.md). A monitored developer support email must be added to the policy before public distribution.
-
-## Release status
-
-Pikafy is not yet ready for a Google Play production release. Before that release, the developer must complete signing and Play Console setup, test signup/login and account isolation on real devices, review API key restrictions and quota protection, add final store assets, and verify the privacy/data-safety declarations.
+Android application ID: `com.drmco.ipod`.
