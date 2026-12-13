@@ -1,24 +1,18 @@
-# iPod
+# Dark Fantasy
 
-A Flutter Android companion with a realistic classic iPod-inspired body, click wheel, wired earphones illustration, and YouTube music-category search.
+A Minecraft Bedrock Edition resource pack project.
 
-## Features
-- Classic silver iPod-inspired device design.
-- Wired earphones illustration.
-- Search YouTube's Music video category (category ID 10).
-- Track title, channel and thumbnail results.
-- Opens selected tracks in the official YouTube app or website.
-- YouTube API key is entered inside the app and stored with Android secure storage.
-
-## Configure
-Open the app, tap Settings, and enter a YouTube Data API v3 key. The key is stored locally using Android secure storage and is not committed to this repository or embedded by the build workflow.
-
-## Important
-- YouTube Data API returns search metadata; it is not an audio-streaming API.
-- Music-category filtering is best-effort and does not guarantee every result is a song.
-- Playback opens YouTube externally. This app does not extract or rebroadcast YouTube audio.
+- Pack name: **Dark Fantasy**
+- Resolution: **16×16**
+- Format: **.mcpack**
+- Style: muted, gloomy dark fantasy
+- Gameplay: visual-only; no commands, structures, custom spawn, or gameplay changes
+- Target: lightweight textures for mobile Bedrock devices
 
 ## Build
-GitHub Actions builds a release APK on pushes to main or manual workflow dispatch. Download the `ipod-release-apk` artifact from the workflow run.
 
-Android application ID: `com.drmco.ipod`.
+GitHub Actions builds the pack automatically when the pack generator or workflow changes. You can also run **Actions → Build Dark Fantasy Bedrock Pack → Run workflow**.
+
+Download the `Dark-Fantasy-mcpack` artifact from the completed workflow run, then open the downloaded file with Minecraft.
+
+The current texture set covers selected common terrain, stone, wood, foliage, ore, Nether, and End blocks. Any texture not included remains vanilla.
