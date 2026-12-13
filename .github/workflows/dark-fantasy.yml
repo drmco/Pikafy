@@ -1,0 +1,32 @@
+name: Build Dark Fantasy Bedrock Pack
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tools/build_pack.py"
+      - ".github/workflows/dark-fantasy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow
+        run: python -m pip install --upgrade Pillow
+      - name: Build Bedrock pack
+        run: python tools/build_pack.py
+      - name: Upload mcpack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dark-Fantasy-mcpack
+          path: Dark-Fantasy.mcpack
+          if-no-files-found: error
+          retention-days: 30
